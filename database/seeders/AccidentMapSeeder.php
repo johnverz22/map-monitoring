@@ -86,14 +86,18 @@ class AccidentMapSeeder extends Seeder
             'is_active' => true,
         ]);
 
-        // Create sample alerts within La Union monitoring zones
+        // Create sample alerts with validation workflow
         Alert::create([
             'latitude' => 16.6180,
             'longitude' => 120.3180,
             'description' => 'Vehicle collision on Quezon Avenue, San Fernando',
             'severity' => 'high',
-            'status' => 'active',
+            'status' => 'pending_validation',
+            'validation_status' => 'pending',
             'alert_timestamp' => now()->subMinutes(5),
+            'citizen_name' => 'Juan Dela Cruz',
+            'citizen_phone' => '+639123456789',
+            'image_path' => 'accident-images/sample1.jpg', // Placeholder
         ]);
 
         Alert::create([
@@ -101,10 +105,15 @@ class AccidentMapSeeder extends Seeder
             'longitude' => 120.3380,
             'description' => 'Minor fender bender near Bauang Beach Resort',
             'severity' => 'low',
-            'status' => 'acknowledged',
+            'status' => 'validated',
+            'validation_status' => 'validated',
             'alert_timestamp' => now()->subMinutes(15),
-            'acknowledged_by' => $officer->id,
-            'acknowledged_at' => now()->subMinutes(10),
+            'citizen_name' => 'Maria Santos',
+            'citizen_phone' => '+639987654321',
+            'validated_by' => $admin->id,
+            'validated_at' => now()->subMinutes(10),
+            'validation_notes' => 'Image verified - legitimate accident',
+            'image_path' => 'accident-images/sample2.jpg', // Placeholder
         ]);
 
         Alert::create([
@@ -112,8 +121,17 @@ class AccidentMapSeeder extends Seeder
             'longitude' => 120.3650,
             'description' => 'Multi-vehicle accident at Agoo-Damortis Highway intersection',
             'severity' => 'critical',
-            'status' => 'active',
-            'alert_timestamp' => now()->subMinutes(2),
+            'status' => 'dispatched',
+            'validation_status' => 'validated',
+            'alert_timestamp' => now()->subMinutes(8),
+            'citizen_name' => 'Pedro Garcia',
+            'citizen_phone' => '+639555123456',
+            'validated_by' => $admin->id,
+            'validated_at' => now()->subMinutes(6),
+            'validation_notes' => 'Critical accident confirmed - multiple vehicles involved',
+            'responded_by' => $officer->id,
+            'responded_at' => now()->subMinutes(3),
+            'image_path' => 'accident-images/sample3.jpg', // Placeholder
         ]);
 
         Alert::create([
@@ -122,10 +140,23 @@ class AccidentMapSeeder extends Seeder
             'description' => 'Motorcycle accident near La Union Capitol',
             'severity' => 'medium',
             'status' => 'resolved',
+            'validation_status' => 'validated',
             'alert_timestamp' => now()->subHours(1),
-            'acknowledged_by' => $dispatcher->id,
-            'acknowledged_at' => now()->subMinutes(50),
-            'notes' => 'Resolved - minor injuries, vehicles cleared from road',
+            'citizen_name' => 'Ana Reyes',
+            'citizen_phone' => '+639777888999',
+            'validated_by' => $dispatcher->id,
+            'validated_at' => now()->subMinutes(55),
+            'validation_notes' => 'Verified motorcycle accident',
+            'responded_by' => $officer->id,
+            'responded_at' => now()->subMinutes(45),
+            'response_notes' => 'Resolved - minor injuries, vehicles cleared from road',
+            'response_metadata' => [
+                'injuries' => 'minor',
+                'vehicles_towed' => 1,
+                'traffic_cleared' => true,
+                'hospital_transport' => false
+            ],
+            'image_path' => 'accident-images/sample4.jpg', // Placeholder
         ]);
 
         Alert::create([
@@ -133,10 +164,83 @@ class AccidentMapSeeder extends Seeder
             'longitude' => 120.3400,
             'description' => 'Tourist bus breakdown blocking Bauang coastal road',
             'severity' => 'medium',
-            'status' => 'acknowledged',
+            'status' => 'responding',
+            'validation_status' => 'validated',
             'alert_timestamp' => now()->subMinutes(25),
-            'acknowledged_by' => $officer->id,
-            'acknowledged_at' => now()->subMinutes(20),
+            'citizen_name' => 'Carlos Mendoza',
+            'citizen_phone' => '+639444555666',
+            'validated_by' => $admin->id,
+            'validated_at' => now()->subMinutes(20),
+            'validation_notes' => 'Bus breakdown confirmed - blocking traffic',
+            'responded_by' => $officer->id,
+            'responded_at' => now()->subMinutes(15),
+            'image_path' => 'accident-images/sample5.jpg', // Placeholder
         ]);
+
+        Alert::create([
+            'latitude' => 16.6100,
+            'longitude' => 120.3150,
+            'description' => 'Suspicious accident report - no visible damage',
+            'severity' => 'low',
+            'status' => 'rejected',
+            'validation_status' => 'rejected',
+            'alert_timestamp' => now()->subMinutes(30),
+            'citizen_name' => 'Unknown Reporter',
+            'validated_by' => $admin->id,
+            'validated_at' => now()->subMinutes(25),
+            'validation_notes' => 'Image shows no accident - false report',
+            'image_path' => 'accident-images/sample6.jpg', // Placeholder
+        ]);
+
+        // Additional historical data for analytics (past 30 days)
+        $historicalAlerts = [
+            // Yesterday - Morning rush hour
+            ['time' => now()->subDay()->setHour(8), 'severity' => 'high', 'lat' => 16.6190, 'lng' => 120.3190],
+            ['time' => now()->subDay()->setHour(8)->addMinutes(15), 'severity' => 'medium', 'lat' => 16.5360, 'lng' => 120.3390],
+            
+            // Yesterday - Evening rush hour
+            ['time' => now()->subDay()->setHour(17), 'severity' => 'high', 'lat' => 16.3210, 'lng' => 120.3660],
+            ['time' => now()->subDay()->setHour(18), 'severity' => 'low', 'lat' => 16.6170, 'lng' => 120.3170],
+            
+            // 3 days ago
+            ['time' => now()->subDays(3)->setHour(12), 'severity' => 'critical', 'lat' => 16.6200, 'lng' => 120.3200],
+            ['time' => now()->subDays(3)->setHour(14), 'severity' => 'medium', 'lat' => 16.5370, 'lng' => 120.3370],
+            
+            // 1 week ago
+            ['time' => now()->subWeek()->setHour(9), 'severity' => 'high', 'lat' => 16.3220, 'lng' => 120.3670],
+            ['time' => now()->subWeek()->setHour(16), 'severity' => 'low', 'lat' => 16.6160, 'lng' => 120.3160],
+            
+            // 2 weeks ago
+            ['time' => now()->subWeeks(2)->setHour(7), 'severity' => 'medium', 'lat' => 16.5380, 'lng' => 120.3380],
+            ['time' => now()->subWeeks(2)->setHour(19), 'severity' => 'high', 'lat' => 16.6180, 'lng' => 120.3180],
+        ];
+
+        foreach ($historicalAlerts as $index => $alert) {
+            $validatedAt = $alert['time']->copy()->addMinutes(rand(2, 8));
+            $dispatchedAt = $validatedAt->copy()->addMinutes(rand(3, 12));
+            $resolvedAt = $dispatchedAt->copy()->addMinutes(rand(15, 45));
+            
+            Alert::create([
+                'latitude' => $alert['lat'],
+                'longitude' => $alert['lng'],
+                'description' => 'Historical accident report #' . ($index + 7),
+                'severity' => $alert['severity'],
+                'status' => 'resolved',
+                'validation_status' => 'validated',
+                'alert_timestamp' => $alert['time'],
+                'created_at' => $alert['time'],
+                'citizen_name' => 'Citizen Reporter ' . ($index + 7),
+                'citizen_phone' => '+6391234567' . str_pad($index, 2, '0', STR_PAD_LEFT),
+                'validated_by' => collect([$admin->id, $dispatcher->id])->random(),
+                'validated_at' => $validatedAt,
+                'validation_notes' => 'Historical validated report',
+                'responded_by' => $officer->id,
+                'responded_at' => $dispatchedAt,
+                'dispatched_at' => $dispatchedAt,
+                'resolved_at' => $resolvedAt,
+                'response_notes' => 'Historical incident resolved',
+                'image_path' => 'accident-images/historical' . ($index + 1) . '.jpg',
+            ]);
+        }
     }
 }

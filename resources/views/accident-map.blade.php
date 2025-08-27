@@ -164,10 +164,12 @@
             font-weight: 600;
         }
         
-        .status-active { background: #e74c3c; color: white; }
-        .status-acknowledged { background: #f39c12; color: white; }
-        .status-resolved { background: #27ae60; color: white; }
-        .status-dismissed { background: #95a5a6; color: white; }
+        .status-pending-validation { background: #e67e22; color: white; }
+        .status-validated { background: #27ae60; color: white; }
+        .status-rejected { background: #e74c3c; color: white; }
+        .status-dispatched { background: #3498db; color: white; }
+        .status-responding { background: #9b59b6; color: white; }
+        .status-resolved { background: #2c3e50; color: white; }
         
         .alert-severity {
             display: inline-block;
@@ -233,11 +235,12 @@
 </head>
 <body>
     <div class="header">
-        <h1>🚨 Accident Monitoring Dashboard</h1>
+        <h1>🔍 Accident Validation Dashboard</h1>
         <div class="header-controls">
             <div class="user-info">
                 Welcome, {{ auth()->user()->name }} ({{ ucfirst(auth()->user()->role) }})
             </div>
+            <a href="{{ route('analytics.dashboard') }}" class="btn btn-success">📊 Analytics</a>
             <button class="btn btn-primary" onclick="toggleZonePanel()">Manage Zones</button>
             <form method="POST" action="{{ route('logout') }}" style="display: inline;">
                 @csrf
@@ -256,11 +259,16 @@
         
         <div class="alert-panel">
             <div class="alert-header">
-                Recent Alerts (<span id="alertCount">0</span>)
+                Pending Validation (<span id="alertCount">0</span>)
+                <div style="float: right; font-size: 0.8rem;">
+                    <button class="btn btn-primary" onclick="filterAlerts('pending_validation')" style="padding: 0.25rem 0.5rem;">Pending</button>
+                    <button class="btn btn-success" onclick="filterAlerts('validated')" style="padding: 0.25rem 0.5rem;">Validated</button>
+                    <button class="btn btn-danger" onclick="filterAlerts('rejected')" style="padding: 0.25rem 0.5rem;">Rejected</button>
+                </div>
             </div>
             <div id="alertList">
                 <div style="padding: 2rem; text-align: center; color: #666;">
-                    No alerts yet
+                    Loading alerts...
                 </div>
             </div>
         </div>
@@ -373,7 +381,7 @@
             
             async loadAlerts() {
                 try {
-                    const response = await fetch('/accident-map/alerts', {
+                    const response = await fetch('/validation-dashboard/alerts', {
                         headers: {
                             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                         }
@@ -444,23 +452,28 @@
             }
             
             createAlertPopup(alert) {
-                const acknowledgedBy = alert.acknowledged_by ? 
-                    `<br><small>Acknowledged by: ${alert.acknowledged_by.name}</small>` : '';
+                const validatedBy = alert.validated_by ? 
+                    `<br><small>Validated by: ${alert.validated_by.name}</small>` : '';
+                const respondedBy = alert.responded_by ? 
+                    `<br><small>Responded by: ${alert.responded_by.name}</small>` : '';
                 
                 return `
-                    <div style="min-width: 200px;">
+                    <div style="min-width: 250px;">
                         <strong>${alert.description}</strong><br>
                         <span class="alert-severity severity-${alert.severity}">${alert.severity}</span>
                         <span class="alert-status status-${alert.status}">${alert.status}</span><br>
-                        <small>${new Date(alert.alert_timestamp).toLocaleString()}</small>
-                        ${acknowledgedBy}
-                        ${alert.notes ? `<br><small>Notes: ${alert.notes}</small>` : ''}
+                        <small>Reported: ${new Date(alert.alert_timestamp).toLocaleString()}</small><br>
+                        <small>Citizen: ${alert.citizen_name || 'Anonymous'}</small>
+                        ${alert.citizen_phone ? `<br><small>Phone: ${alert.citizen_phone}</small>` : ''}
+                        ${validatedBy}
+                        ${respondedBy}
+                        ${alert.validation_notes ? `<br><small>Validation Notes: ${alert.validation_notes}</small>` : ''}
+                        ${alert.image_url ? `<br><img src="${alert.image_url}" style="max-width: 200px; margin-top: 10px;" onclick="window.open('${alert.image_url}', '_blank')">` : ''}
                         <div style="margin-top: 10px;">
-                            ${alert.status === 'active' ? 
-                                `<button onclick="window.accidentMap.updateAlertStatus(${alert.id}, 'acknowledged')" class="btn btn-warning" style="margin-right: 5px;">Acknowledge</button>` : ''}
-                            ${alert.status !== 'resolved' ? 
-                                `<button onclick="window.accidentMap.updateAlertStatus(${alert.id}, 'resolved')" class="btn btn-success" style="margin-right: 5px;">Resolve</button>` : ''}
-                            <button onclick="window.accidentMap.updateAlertStatus(${alert.id}, 'dismissed')" class="btn btn-danger">Dismiss</button>
+                            ${alert.status === 'pending_validation' ? 
+                                `<button onclick="window.accidentMap.validateAlert(${alert.id}, 'validate')" class="btn btn-success" style="margin-right: 5px;">Validate</button>
+                                 <button onclick="window.accidentMap.validateAlert(${alert.id}, 'reject')" class="btn btn-danger">Reject</button>` : ''}
+                            ${alert.image_url ? `<br><button onclick="window.open('${alert.image_url}', '_blank')" class="btn btn-primary" style="margin-top: 5px;">View Full Image</button>` : ''}
                         </div>
                     </div>
                 `;
@@ -490,29 +503,63 @@
                 }
             }
             
-            async updateAlertStatus(alertId, status) {
+            async validateAlert(alertId, action) {
                 try {
-                    const notes = status === 'resolved' ? 
-                        prompt('Add resolution notes (optional):') : null;
+                    const notes = action === 'reject' ? 
+                        prompt('Add rejection reason:') : 
+                        prompt('Add validation notes (optional):');
                     
-                    const response = await fetch(`/accident-map/alerts/${alertId}`, {
-                        method: 'PATCH',
+                    if (action === 'reject' && !notes) {
+                        this.showNotification('Rejection reason is required', 'error');
+                        return;
+                    }
+                    
+                    const response = await fetch(`/validation-dashboard/alerts/${alertId}/validate`, {
+                        method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                         },
-                        body: JSON.stringify({ status, notes })
+                        body: JSON.stringify({ action, notes })
                     });
                     
                     const result = await response.json();
                     
                     if (result.success) {
                         this.addAlert(result.alert); // Update the alert
-                        this.showNotification(`Alert ${status} successfully`, 'success');
+                        this.showNotification(result.message, 'success');
+                        
+                        // Remove from pending list if validated/rejected
+                        if (action === 'validate' || action === 'reject') {
+                            this.loadAlerts(); // Refresh the list
+                        }
                     }
                 } catch (error) {
-                    console.error('Failed to update alert:', error);
-                    this.showNotification('Failed to update alert', 'error');
+                    console.error('Failed to validate alert:', error);
+                    this.showNotification('Failed to validate alert', 'error');
+                }
+            }
+
+            async filterAlerts(status) {
+                try {
+                    const response = await fetch(`/validation-dashboard/alerts?status=${status}`, {
+                        headers: {
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                        }
+                    });
+                    const alerts = await response.json();
+                    
+                    // Clear existing alerts
+                    this.alerts.clear();
+                    this.markers.forEach(marker => this.map.removeLayer(marker));
+                    this.markers.clear();
+                    
+                    // Add filtered alerts
+                    alerts.forEach(alert => {
+                        this.addAlert(alert);
+                    });
+                } catch (error) {
+                    console.error('Failed to filter alerts:', error);
                 }
             }
             
@@ -635,30 +682,33 @@
                 const alertList = document.getElementById('alertList');
                 const alertCount = document.getElementById('alertCount');
                 
-                const activeAlerts = Array.from(this.alerts.values())
-                    .filter(alert => alert.status !== 'dismissed');
+                const alerts = Array.from(this.alerts.values());
                 
-                alertCount.textContent = activeAlerts.length;
+                alertCount.textContent = alerts.length;
                 
-                if (activeAlerts.length === 0) {
-                    alertList.innerHTML = '<div style="padding: 2rem; text-align: center; color: #666;">No active alerts</div>';
+                if (alerts.length === 0) {
+                    alertList.innerHTML = '<div style="padding: 2rem; text-align: center; color: #666;">No alerts to display</div>';
                     return;
                 }
                 
-                const sortedAlerts = activeAlerts
+                const sortedAlerts = alerts
                     .sort((a, b) => new Date(b.alert_timestamp) - new Date(a.alert_timestamp));
                 
                 alertList.innerHTML = sortedAlerts.map(alert => `
                     <div class="alert-item" onclick="window.accidentMap.focusAlert(${alert.id})">
-                        <div class="alert-status status-${alert.status}">${alert.status}</div>
+                        <div class="alert-status status-${alert.status.replace('_', '-')}">${alert.status.replace('_', ' ')}</div>
                         <div class="alert-severity severity-${alert.severity}">${alert.severity}</div>
                         <div class="alert-description">${alert.description}</div>
+                        <div style="font-size: 0.8rem; color: #666; margin-top: 0.25rem;">
+                            Citizen: ${alert.citizen_name || 'Anonymous'}
+                        </div>
                         <div class="alert-time">${new Date(alert.alert_timestamp).toLocaleString()}</div>
+                        ${alert.image_url ? '<div style="font-size: 0.8rem; color: #3498db;">📷 Has Image</div>' : ''}
                         <div class="alert-actions">
-                            ${alert.status === 'active' ? 
-                                `<button onclick="event.stopPropagation(); window.accidentMap.updateAlertStatus(${alert.id}, 'acknowledged')" class="btn btn-warning">Acknowledge</button>` : ''}
-                            ${alert.status !== 'resolved' ? 
-                                `<button onclick="event.stopPropagation(); window.accidentMap.updateAlertStatus(${alert.id}, 'resolved')" class="btn btn-success">Resolve</button>` : ''}
+                            ${alert.status === 'pending_validation' ? 
+                                `<button onclick="event.stopPropagation(); window.accidentMap.validateAlert(${alert.id}, 'validate')" class="btn btn-success">Validate</button>
+                                 <button onclick="event.stopPropagation(); window.accidentMap.validateAlert(${alert.id}, 'reject')" class="btn btn-danger">Reject</button>` : ''}
+                            ${alert.image_url ? `<button onclick="event.stopPropagation(); window.open('${alert.image_url}', '_blank')" class="btn btn-primary">View Image</button>` : ''}
                         </div>
                     </div>
                 `).join('');
@@ -774,6 +824,10 @@
             if (window.accidentMap.drawControl) {
                 window.accidentMap.map.addControl(window.accidentMap.drawControl);
             }
+        }
+        
+        function filterAlerts(status) {
+            window.accidentMap.filterAlerts(status);
         }
         
         // Initialize the map when page loads
