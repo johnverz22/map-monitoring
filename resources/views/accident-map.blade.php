@@ -8,6 +8,8 @@
     
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Leaflet Draw CSS -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
     
     <style>
         * {
@@ -26,11 +28,58 @@
             color: white;
             padding: 1rem;
             box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
         }
         
         .header h1 {
             font-size: 1.5rem;
             font-weight: 600;
+        }
+        
+        .header-controls {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+        
+        .user-info {
+            font-size: 0.9rem;
+            opacity: 0.9;
+        }
+        
+        .btn {
+            padding: 0.5rem 1rem;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: background-color 0.2s;
+        }
+        
+        .btn-primary {
+            background: #3498db;
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: #2980b9;
+        }
+        
+        .btn-success {
+            background: #27ae60;
+            color: white;
+        }
+        
+        .btn-warning {
+            background: #f39c12;
+            color: white;
+        }
+        
+        .btn-danger {
+            background: #e74c3c;
+            color: white;
         }
         
         .map-container {
@@ -50,10 +99,24 @@
             background: white;
             border-radius: 8px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            width: 350px;
+            max-height: 500px;
+            overflow-y: auto;
+            z-index: 1000;
+        }
+        
+        .zone-panel {
+            position: absolute;
+            top: 20px;
+            left: 300px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
             width: 300px;
             max-height: 400px;
             overflow-y: auto;
             z-index: 1000;
+            display: none;
         }
         
         .alert-header {
@@ -69,6 +132,7 @@
             border-bottom: 1px solid #eee;
             cursor: pointer;
             transition: background-color 0.2s;
+            position: relative;
         }
         
         .alert-item:hover {
@@ -78,6 +142,32 @@
         .alert-item:last-child {
             border-bottom: none;
         }
+        
+        .alert-actions {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+        }
+        
+        .alert-actions .btn {
+            padding: 0.25rem 0.5rem;
+            font-size: 0.8rem;
+        }
+        
+        .alert-status {
+            position: absolute;
+            top: 0.5rem;
+            right: 0.5rem;
+            padding: 0.25rem 0.5rem;
+            border-radius: 12px;
+            font-size: 0.7rem;
+            font-weight: 600;
+        }
+        
+        .status-active { background: #e74c3c; color: white; }
+        .status-acknowledged { background: #f39c12; color: white; }
+        .status-resolved { background: #27ae60; color: white; }
+        .status-dismissed { background: #95a5a6; color: white; }
         
         .alert-severity {
             display: inline-block;
@@ -144,6 +234,16 @@
 <body>
     <div class="header">
         <h1>🚨 Accident Monitoring Dashboard</h1>
+        <div class="header-controls">
+            <div class="user-info">
+                Welcome, {{ auth()->user()->name }} ({{ ucfirst(auth()->user()->role) }})
+            </div>
+            <button class="btn btn-primary" onclick="toggleZonePanel()">Manage Zones</button>
+            <form method="POST" action="{{ route('logout') }}" style="display: inline;">
+                @csrf
+                <button type="submit" class="btn btn-danger">Logout</button>
+            </form>
+        </div>
     </div>
     
     <div class="map-container">
@@ -164,10 +264,26 @@
                 </div>
             </div>
         </div>
+        
+        <div class="zone-panel" id="zonePanel">
+            <div class="alert-header">
+                Monitoring Zones
+                <button class="btn btn-success" onclick="startDrawingZone()" style="float: right; padding: 0.25rem 0.5rem; font-size: 0.8rem;">Add Zone</button>
+            </div>
+            <div id="zoneList">
+                <div style="padding: 2rem; text-align: center; color: #666;">
+                    Loading zones...
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Leaflet JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Leaflet Draw JS -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+    <!-- Pusher JS for real-time updates -->
+    <script src="https://js.pusher.com/8.2.0/pusher.min.js"></script>
     
     <script>
         class AccidentMap {
@@ -175,15 +291,20 @@
                 this.map = null;
                 this.alerts = new Map();
                 this.markers = new Map();
+                this.zones = new Map();
+                this.zoneMarkers = new Map();
                 this.isConnected = true;
+                this.drawControl = null;
+                this.drawnItems = null;
                 
                 this.init();
-                this.startRealTimeUpdates();
+                this.setupWebSocket();
+                this.loadData();
             }
             
             init() {
-                // Initialize map centered on New York (adjust coordinates as needed)
-                this.map = L.map('map').setView([40.7128, -74.0060], 12);
+                // Initialize map centered on La Union, Philippines
+                this.map = L.map('map').setView([16.6200, 120.3200], 11);
                 
                 // Add OpenStreetMap tiles
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -191,13 +312,72 @@
                     maxZoom: 19
                 }).addTo(this.map);
                 
-                // Load existing alerts
-                this.loadAlerts();
+                // Initialize drawing controls
+                this.drawnItems = new L.FeatureGroup();
+                this.map.addLayer(this.drawnItems);
+                
+                this.drawControl = new L.Control.Draw({
+                    position: 'topleft',
+                    draw: {
+                        polygon: true,
+                        polyline: false,
+                        rectangle: false,
+                        circle: false,
+                        marker: false,
+                        circlemarker: false
+                    },
+                    edit: {
+                        featureGroup: this.drawnItems,
+                        remove: true
+                    }
+                });
+                
+                // Handle drawing events
+                this.map.on(L.Draw.Event.CREATED, (e) => {
+                    this.handleZoneCreated(e);
+                });
+            }
+            
+            setupWebSocket() {
+                // Initialize Pusher for real-time updates
+                try {
+                    const pusher = new Pusher('your-pusher-key', {
+                        cluster: 'your-cluster'
+                    });
+                    
+                    const channel = pusher.subscribe('accident-alerts');
+                    channel.bind('alert.received', (data) => {
+                        this.addAlert(data);
+                        this.showNotification('New accident alert received!', 'warning');
+                    });
+                    
+                    this.setConnectionStatus(true);
+                } catch (error) {
+                    console.warn('WebSocket connection failed, falling back to polling');
+                    this.startPolling();
+                }
+            }
+            
+            startPolling() {
+                setInterval(() => {
+                    this.checkForNewAlerts();
+                }, 5000);
+            }
+            
+            async loadData() {
+                await Promise.all([
+                    this.loadAlerts(),
+                    this.loadMonitoringZones()
+                ]);
             }
             
             async loadAlerts() {
                 try {
-                    const response = await fetch('/accident-map/alerts');
+                    const response = await fetch('/accident-map/alerts', {
+                        headers: {
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                        }
+                    });
                     const alerts = await response.json();
                     
                     alerts.forEach(alert => {
@@ -208,7 +388,33 @@
                 }
             }
             
+            async loadMonitoringZones() {
+                try {
+                    const response = await fetch('/accident-map/zones', {
+                        headers: {
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                        }
+                    });
+                    const zones = await response.json();
+                    
+                    zones.forEach(zone => {
+                        this.addMonitoringZone(zone);
+                    });
+                    
+                    this.updateZonePanel();
+                } catch (error) {
+                    console.error('Failed to load monitoring zones:', error);
+                }
+            }
+            
             addAlert(alert) {
+                if (this.alerts.has(alert.id)) {
+                    // Update existing alert
+                    this.alerts.set(alert.id, alert);
+                    this.updateAlertPanel();
+                    return;
+                }
+                
                 // Store alert
                 this.alerts.set(alert.id, alert);
                 
@@ -216,55 +422,206 @@
                 const marker = L.circleMarker([alert.latitude, alert.longitude], {
                     radius: this.getMarkerSize(alert.severity),
                     fillColor: this.getSeverityColor(alert.severity),
-                    color: 'white',
-                    weight: 2,
+                    color: this.getStatusColor(alert.status),
+                    weight: 3,
                     opacity: 1,
                     fillOpacity: 0.8
                 }).addTo(this.map);
                 
-                // Add popup
-                marker.bindPopup(`
-                    <div>
-                        <strong>${alert.description}</strong><br>
-                        <span class="alert-severity severity-${alert.severity}">${alert.severity}</span><br>
-                        <small>${new Date(alert.timestamp).toLocaleString()}</small>
-                    </div>
-                `);
+                // Add popup with actions
+                const popupContent = this.createAlertPopup(alert);
+                marker.bindPopup(popupContent);
                 
                 this.markers.set(alert.id, marker);
                 
                 // Update UI
                 this.updateAlertPanel();
-                this.animateNewAlert(marker);
+                
+                // Animate new alerts
+                if (alert.status === 'active') {
+                    this.animateNewAlert(marker);
+                }
+            }
+            
+            createAlertPopup(alert) {
+                const acknowledgedBy = alert.acknowledged_by ? 
+                    `<br><small>Acknowledged by: ${alert.acknowledged_by.name}</small>` : '';
+                
+                return `
+                    <div style="min-width: 200px;">
+                        <strong>${alert.description}</strong><br>
+                        <span class="alert-severity severity-${alert.severity}">${alert.severity}</span>
+                        <span class="alert-status status-${alert.status}">${alert.status}</span><br>
+                        <small>${new Date(alert.alert_timestamp).toLocaleString()}</small>
+                        ${acknowledgedBy}
+                        ${alert.notes ? `<br><small>Notes: ${alert.notes}</small>` : ''}
+                        <div style="margin-top: 10px;">
+                            ${alert.status === 'active' ? 
+                                `<button onclick="window.accidentMap.updateAlertStatus(${alert.id}, 'acknowledged')" class="btn btn-warning" style="margin-right: 5px;">Acknowledge</button>` : ''}
+                            ${alert.status !== 'resolved' ? 
+                                `<button onclick="window.accidentMap.updateAlertStatus(${alert.id}, 'resolved')" class="btn btn-success" style="margin-right: 5px;">Resolve</button>` : ''}
+                            <button onclick="window.accidentMap.updateAlertStatus(${alert.id}, 'dismissed')" class="btn btn-danger">Dismiss</button>
+                        </div>
+                    </div>
+                `;
+            }
+            
+            addMonitoringZone(zone) {
+                this.zones.set(zone.id, zone);
+                
+                if (zone.coordinates && zone.coordinates.length > 0) {
+                    const polygon = L.polygon(zone.coordinates[0], {
+                        color: zone.color,
+                        fillColor: zone.color,
+                        fillOpacity: 0.2,
+                        weight: 2
+                    }).addTo(this.map);
+                    
+                    polygon.bindPopup(`
+                        <div>
+                            <strong>${zone.name}</strong><br>
+                            ${zone.description || ''}<br>
+                            <button onclick="window.accidentMap.editZone(${zone.id})" class="btn btn-primary">Edit</button>
+                            <button onclick="window.accidentMap.deleteZone(${zone.id})" class="btn btn-danger">Delete</button>
+                        </div>
+                    `);
+                    
+                    this.zoneMarkers.set(zone.id, polygon);
+                }
+            }
+            
+            async updateAlertStatus(alertId, status) {
+                try {
+                    const notes = status === 'resolved' ? 
+                        prompt('Add resolution notes (optional):') : null;
+                    
+                    const response = await fetch(`/accident-map/alerts/${alertId}`, {
+                        method: 'PATCH',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                        },
+                        body: JSON.stringify({ status, notes })
+                    });
+                    
+                    const result = await response.json();
+                    
+                    if (result.success) {
+                        this.addAlert(result.alert); // Update the alert
+                        this.showNotification(`Alert ${status} successfully`, 'success');
+                    }
+                } catch (error) {
+                    console.error('Failed to update alert:', error);
+                    this.showNotification('Failed to update alert', 'error');
+                }
+            }
+            
+            handleZoneCreated(e) {
+                const layer = e.layer;
+                const coordinates = layer.getLatLngs()[0].map(latlng => [latlng.lng, latlng.lat]);
+                const bounds = layer.getBounds();
+                const center = bounds.getCenter();
+                
+                const name = prompt('Enter zone name:');
+                if (!name) return;
+                
+                const description = prompt('Enter zone description (optional):') || '';
+                
+                this.createMonitoringZone({
+                    name,
+                    description,
+                    coordinates: [coordinates],
+                    center_lat: center.lat,
+                    center_lng: center.lng,
+                    color: '#3498db'
+                });
+            }
+            
+            async createMonitoringZone(zoneData) {
+                try {
+                    const response = await fetch('/accident-map/zones', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                        },
+                        body: JSON.stringify(zoneData)
+                    });
+                    
+                    const result = await response.json();
+                    
+                    if (result.success) {
+                        this.addMonitoringZone(result.zone);
+                        this.updateZonePanel();
+                        this.showNotification('Monitoring zone created successfully', 'success');
+                    }
+                } catch (error) {
+                    console.error('Failed to create zone:', error);
+                    this.showNotification('Failed to create monitoring zone', 'error');
+                }
+            }
+            
+            async deleteZone(zoneId) {
+                if (!confirm('Are you sure you want to delete this monitoring zone?')) return;
+                
+                try {
+                    const response = await fetch(`/accident-map/zones/${zoneId}`, {
+                        method: 'DELETE',
+                        headers: {
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                        }
+                    });
+                    
+                    const result = await response.json();
+                    
+                    if (result.success) {
+                        const marker = this.zoneMarkers.get(zoneId);
+                        if (marker) {
+                            this.map.removeLayer(marker);
+                            this.zoneMarkers.delete(zoneId);
+                        }
+                        this.zones.delete(zoneId);
+                        this.updateZonePanel();
+                        this.showNotification('Monitoring zone deleted successfully', 'success');
+                    }
+                } catch (error) {
+                    console.error('Failed to delete zone:', error);
+                    this.showNotification('Failed to delete monitoring zone', 'error');
+                }
             }
             
             getMarkerSize(severity) {
-                const sizes = {
-                    low: 8,
-                    medium: 12,
-                    high: 16,
-                    critical: 20
-                };
+                const sizes = { low: 8, medium: 12, high: 16, critical: 20 };
                 return sizes[severity] || 12;
             }
             
             getSeverityColor(severity) {
                 const colors = {
-                    low: '#28a745',
-                    medium: '#ffc107',
-                    high: '#fd7e14',
-                    critical: '#dc3545'
+                    low: '#27ae60',
+                    medium: '#f39c12',
+                    high: '#e67e22',
+                    critical: '#e74c3c'
                 };
-                return colors[severity] || '#ffc107';
+                return colors[severity] || '#f39c12';
+            }
+            
+            getStatusColor(status) {
+                const colors = {
+                    active: '#e74c3c',
+                    acknowledged: '#f39c12',
+                    resolved: '#27ae60',
+                    dismissed: '#95a5a6'
+                };
+                return colors[status] || '#e74c3c';
             }
             
             animateNewAlert(marker) {
-                // Pulse animation for new alerts
                 let pulseCount = 0;
+                const originalRadius = marker.getRadius();
                 const pulseInterval = setInterval(() => {
-                    marker.setRadius(marker.getRadius() * 1.5);
+                    marker.setRadius(originalRadius * 1.5);
                     setTimeout(() => {
-                        marker.setRadius(marker.getRadius() / 1.5);
+                        marker.setRadius(originalRadius);
                     }, 300);
                     
                     pulseCount++;
@@ -278,21 +635,56 @@
                 const alertList = document.getElementById('alertList');
                 const alertCount = document.getElementById('alertCount');
                 
-                alertCount.textContent = this.alerts.size;
+                const activeAlerts = Array.from(this.alerts.values())
+                    .filter(alert => alert.status !== 'dismissed');
                 
-                if (this.alerts.size === 0) {
-                    alertList.innerHTML = '<div style="padding: 2rem; text-align: center; color: #666;">No alerts yet</div>';
+                alertCount.textContent = activeAlerts.length;
+                
+                if (activeAlerts.length === 0) {
+                    alertList.innerHTML = '<div style="padding: 2rem; text-align: center; color: #666;">No active alerts</div>';
                     return;
                 }
                 
-                const sortedAlerts = Array.from(this.alerts.values())
-                    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+                const sortedAlerts = activeAlerts
+                    .sort((a, b) => new Date(b.alert_timestamp) - new Date(a.alert_timestamp));
                 
                 alertList.innerHTML = sortedAlerts.map(alert => `
-                    <div class="alert-item" onclick="window.accidentMap.focusAlert('${alert.id}')">
+                    <div class="alert-item" onclick="window.accidentMap.focusAlert(${alert.id})">
+                        <div class="alert-status status-${alert.status}">${alert.status}</div>
                         <div class="alert-severity severity-${alert.severity}">${alert.severity}</div>
                         <div class="alert-description">${alert.description}</div>
-                        <div class="alert-time">${new Date(alert.timestamp).toLocaleString()}</div>
+                        <div class="alert-time">${new Date(alert.alert_timestamp).toLocaleString()}</div>
+                        <div class="alert-actions">
+                            ${alert.status === 'active' ? 
+                                `<button onclick="event.stopPropagation(); window.accidentMap.updateAlertStatus(${alert.id}, 'acknowledged')" class="btn btn-warning">Acknowledge</button>` : ''}
+                            ${alert.status !== 'resolved' ? 
+                                `<button onclick="event.stopPropagation(); window.accidentMap.updateAlertStatus(${alert.id}, 'resolved')" class="btn btn-success">Resolve</button>` : ''}
+                        </div>
+                    </div>
+                `).join('');
+            }
+            
+            updateZonePanel() {
+                const zoneList = document.getElementById('zoneList');
+                const zones = Array.from(this.zones.values());
+                
+                if (zones.length === 0) {
+                    zoneList.innerHTML = '<div style="padding: 2rem; text-align: center; color: #666;">No monitoring zones</div>';
+                    return;
+                }
+                
+                zoneList.innerHTML = zones.map(zone => `
+                    <div class="alert-item" onclick="window.accidentMap.focusZone(${zone.id})">
+                        <div style="display: flex; align-items: center;">
+                            <div style="width: 20px; height: 20px; background: ${zone.color}; border-radius: 3px; margin-right: 10px;"></div>
+                            <div>
+                                <strong>${zone.name}</strong><br>
+                                <small>${zone.description || 'No description'}</small>
+                            </div>
+                        </div>
+                        <div class="alert-actions">
+                            <button onclick="event.stopPropagation(); window.accidentMap.deleteZone(${zone.id})" class="btn btn-danger">Delete</button>
+                        </div>
                     </div>
                 `).join('');
             }
@@ -307,14 +699,11 @@
                 }
             }
             
-            startRealTimeUpdates() {
-                // Simulate real-time updates (in production, use WebSockets or Server-Sent Events)
-                setInterval(() => {
-                    this.checkForNewAlerts();
-                }, 5000);
-                
-                // Update connection status
-                this.updateConnectionStatus();
+            focusZone(zoneId) {
+                const zone = this.zones.get(zoneId);
+                if (zone) {
+                    this.map.setView([zone.center_lat, zone.center_lng], 14);
+                }
             }
             
             async checkForNewAlerts() {
@@ -351,6 +740,39 @@
                     statusDot.className = 'status-dot status-disconnected';
                     statusText.textContent = 'Disconnected';
                 }
+            }
+            
+            showNotification(message, type) {
+                // Simple notification system
+                const notification = document.createElement('div');
+                notification.style.cssText = `
+                    position: fixed;
+                    top: 20px;
+                    right: 20px;
+                    padding: 1rem;
+                    border-radius: 4px;
+                    color: white;
+                    z-index: 10000;
+                    background: ${type === 'success' ? '#27ae60' : type === 'warning' ? '#f39c12' : '#e74c3c'};
+                `;
+                notification.textContent = message;
+                document.body.appendChild(notification);
+                
+                setTimeout(() => {
+                    document.body.removeChild(notification);
+                }, 3000);
+            }
+        }
+        
+        // Global functions
+        function toggleZonePanel() {
+            const panel = document.getElementById('zonePanel');
+            panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+        }
+        
+        function startDrawingZone() {
+            if (window.accidentMap.drawControl) {
+                window.accidentMap.map.addControl(window.accidentMap.drawControl);
             }
         }
         

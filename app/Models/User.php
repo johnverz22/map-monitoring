@@ -21,6 +21,8 @@ class User extends Authenticatable
         'name',
         'email',
         'password',
+        'role',
+        'is_active',
     ];
 
     /**
@@ -43,6 +45,22 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_active' => 'boolean',
         ];
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === 'admin';
+    }
+
+    public function isOfficer(): bool
+    {
+        return in_array($this->role, ['admin', 'officer']);
+    }
+
+    public function isDispatcher(): bool
+    {
+        return in_array($this->role, ['admin', 'dispatcher']);
     }
 }
